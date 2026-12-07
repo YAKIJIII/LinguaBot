@@ -26,6 +26,9 @@ public class SessionRepository {
             WHERE s.id=? AND p.user_id=? FOR UPDATE OF s
             """, MAPPER, id, userId).stream().findFirst();
     }
+    public Optional<DialogueSession> findOwned(long id,long userId) {
+        return db.query("SELECT s.* FROM dialogue_sessions s JOIN learning_profiles p ON p.id=s.profile_id WHERE s.id=? AND p.user_id=?",MAPPER,id,userId).stream().findFirst();
+    }
     public void close(long id) {
         db.update("UPDATE dialogue_sessions SET ended_at=GREATEST(now(),started_at) WHERE id=? AND ended_at IS NULL", id);
     }

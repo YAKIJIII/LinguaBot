@@ -30,6 +30,9 @@ public class ProfileRepository {
         return db.query("SELECT * FROM learning_profiles WHERE id=? AND user_id=?", MAPPER, id, userId)
             .stream().findFirst();
     }
+    public void updateLevel(long id,String level,boolean provisional) {
+        db.update("UPDATE learning_profiles SET level=?,provisional=?,last_activity_at=now() WHERE id=?",level,provisional,id);
+    }
     public void touch(long profileId) {
         db.update("UPDATE learning_profiles SET last_activity_at=now() WHERE id=?", profileId);
     }

@@ -13,7 +13,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 public class ApiExceptionHandler {
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ApiError> handle(ApiException e) {
-        return ResponseEntity.status(e.status()).body(new ApiError(e.code(), e.getMessage(), false));
+        return ResponseEntity.status(e.status()).body(new ApiError(e.code(), e.getMessage(), e.status().value()==503));
     }
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
         MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class,

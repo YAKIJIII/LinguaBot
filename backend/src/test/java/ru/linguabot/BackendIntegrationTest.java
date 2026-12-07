@@ -17,6 +17,13 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import java.util.Map;
+import java.util.List;
+import ru.linguabot.dto.AiDto;
+import ru.linguabot.service.AiClient;
+import ru.linguabot.error.ApiException;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -31,6 +38,7 @@ class BackendIntegrationTest {
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
     }
+    @MockitoBean AiClient ai;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
@@ -40,7 +48,8 @@ class BackendIntegrationTest {
     @BeforeEach void reset() {
         if (!Boolean.TRUE.equals(db.queryForObject("SELECT to_regclass('users') IS NOT NULL", Boolean.class))) {
             new ResourceDatabasePopulator(new ClassPathResource("migrations/001_init.sql"),
-                new ClassPathResource("migrations/002_auth_and_topics.sql")).execute(db.getDataSource());
+                new ClassPathResource("migrations/002_auth_and_topics.sql"),
+                new ClassPathResource("migrations/003_vocabulary.sql")).execute(db.getDataSource());
         }
         db.update("DELETE FROM users");
     }
@@ -116,5 +125,35 @@ class BackendIntegrationTest {
         mvc.perform(post(close).header("Authorization",first)).andExpect(status().isNoContent());
         mvc.perform(post(close).header("Authorization",first)).andExpect(status().isNoContent());
         assertTrue(Boolean.TRUE.equals(db.queryForObject("SELECT ended_at IS NOT NULL FROM dialogue_sessions WHERE id=?", Boolean.class,session)));
+    }
+    @Test void assessmentAndDialoguePersistAndRetrySafely() throws Exception {
+        register("student1").andExpect(status().isCreated());
+        register("student2").andExpect(status().isCreated());
+        String auth=login("student1"), other=login("student2");
+        long profile=createProfile(auth,"en");
+        when(ai.assess(eq("en"),anyList())).thenReturn(new AiDto.Assessment("A2",true,Map.of("tokens",9)));
+        mvc.perform(post(API+"/profiles/"+profile+"/assessment").header("Authorization",auth).contentType("application/json")
+            .content("{\"samples\":[\"I am here.\",\"I like tea.\",\"We are friends.\"]}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.level").value("A2"));
+        assertEquals("A2",db.queryForObject("SELECT level FROM learning_profiles WHERE id=?",String.class,profile));
+        var created=mvc.perform(post(API+"/profiles/"+profile+"/sessions").header("Authorization",auth).contentType("application/json").content("{}"))
+            .andExpect(status().isCreated()).andReturn();
+        long id=json.readTree(created.getResponse().getContentAsString()).get("session_id").asLong();
+        String path=API+"/sessions/"+id+"/messages";
+        String request=json.writeValueAsString(Map.of("request_id","a07dff2d-2f4d-4c8f-aad9-df04d309c984","text","I go yesterday."));
+        when(ai.tutor(any())).thenThrow(new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"AI_UNAVAILABLE","Unavailable"));
+        mvc.perform(post(path).header("Authorization",auth).contentType("application/json").content(request))
+            .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.retryable").value(true));
+        assertEquals(0L,db.queryForObject("SELECT count(*) FROM messages",Long.class).longValue());
+        doReturn(new AiDto.TutorReply("Where did you go?",List.of(new AiDto.Correction("past","I go yesterday.","I went yesterday.","Past Simple")),List.of())).when(ai).tutor(any());
+        mvc.perform(post(path).header("Authorization",other).contentType("application/json").content(request)).andExpect(status().isNotFound());
+        for(int i=0;i<2;i++)mvc.perform(post(path).header("Authorization",auth).contentType("application/json").content(request))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.reply").value("Where did you go?"));
+        verify(ai,times(2)).tutor(any());
+        assertEquals(2L,db.queryForObject("SELECT count(*) FROM messages",Long.class).longValue());
+        assertEquals(1,db.queryForObject("SELECT count FROM mistakes WHERE profile_id=?",Integer.class,profile));
+        mvc.perform(post(path).header("Authorization",auth).contentType("application/json").content(request.replace("I go yesterday.","Different text"))).andExpect(status().isConflict());
+        mvc.perform(get(path).header("Authorization",auth)).andExpect(status().isOk()).andExpect(jsonPath("$.messages.length()").value(2));
+        mvc.perform(get(path).header("Authorization",other)).andExpect(status().isNotFound());
     }
 }

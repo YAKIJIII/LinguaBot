@@ -9,18 +9,35 @@ services:
       - linguabot_db:/var/lib/postgresql/data
       - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
       - ./migrations/002_auth_and_topics.sql:/docker-entrypoint-initdb.d/002_auth_and_topics.sql:ro
+      - ./migrations/003_vocabulary.sql:/docker-entrypoint-initdb.d/003_vocabulary.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U linguabot -d linguabot"]
       interval: 3s
+      timeout: 3s
+      retries: 20
+  ai-service:
+    build: ./ai-service
+    environment:
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-local-demo-internal-token}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
       timeout: 3s
       retries: 20
   backend:
     build: ./backend
     environment:
       DB_URL: jdbc:postgresql://db:5432/linguabot
+      AI_SERVICE_URL: http://ai-service:8000
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-local-demo-internal-token}
       DB_USER: linguabot
       DB_PASSWORD: ${POSTGRES_PASSWORD:-linguabot_local_only}
     depends_on:
+      ai-service:
+        condition: service_healthy
       db:
         condition: service_healthy
     ports:
