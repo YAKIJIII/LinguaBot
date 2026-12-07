@@ -1,0 +1,29 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: linguabot
+      POSTGRES_USER: linguabot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-linguabot_local_only}
+    volumes:
+      - linguabot_db:/var/lib/postgresql/data
+      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+      - ./migrations/002_auth_and_topics.sql:/docker-entrypoint-initdb.d/002_auth_and_topics.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U linguabot -d linguabot"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  backend:
+    build: ./backend
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/linguabot
+      DB_USER: linguabot
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-linguabot_local_only}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+volumes:
+  linguabot_db:

@@ -1,0 +1,14 @@
+spring:
+  application:
+    name: linguabot-backend
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/linguabot}
+    username: ${DB_USER:linguabot}
+    password: ${DB_PASSWORD}
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+server:
+  port: 8080
+  error:
+    include-message: never
+    include-stacktrace: never
