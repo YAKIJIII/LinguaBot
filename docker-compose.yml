@@ -10,6 +10,7 @@ services:
       - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
       - ./migrations/002_auth_and_topics.sql:/docker-entrypoint-initdb.d/002_auth_and_topics.sql:ro
       - ./migrations/003_vocabulary.sql:/docker-entrypoint-initdb.d/003_vocabulary.sql:ro
+      - ./migrations/004_review_vocabulary.sql:/docker-entrypoint-initdb.d/004_review_vocabulary.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U linguabot -d linguabot"]
       interval: 3s

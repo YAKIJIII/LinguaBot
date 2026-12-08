@@ -98,17 +98,15 @@ flowchart LR
       C --> P[ProfileService]
       C --> D[DialogueService]
       C --> R[ReviewService]
-      C --> G[GamificationService]
-      C --> N[NotificationService]
+      C --> AL[AiLearningService]
       S[DailyScheduler] --> R
-      S --> N
       R --> G
-      D --> A[AiClient]
+      AL --> A[AiClient]
       P --> RE[Repositories]
       D --> RE
       R --> RE
       G --> RE
-      N --> RE
+      AL --> RE
     end
     A -->|Internal HTTP JSON| API
     subgraph Python[Python AI service]
@@ -119,7 +117,7 @@ flowchart LR
       L --> AD[LLM adapter]
     end
     AD --> M[LLM provider]
-    V -->|Read only| DB[(PostgreSQL)]
+    RE -->|Words via AiClient| A[(PostgreSQL)]
     RE --> DB
 ```
 Java отвечает за хранение состояния; Python — за анализ текста и генерацию. Интерфейс AiClient отделяет бизнес-логику от внешнего HTTP-вызова.
@@ -155,7 +153,7 @@ sequenceDiagram
         end
     end
 ```
-Внешний запрос выполняется вне транзакции. При конкурентных повторах только одна транзакция сохраняет результат; проигравшая читает уже сохраненный ответ. Структурированные исправления сохраняются в messages.payload для воспроизведения ответа.
+В текущем коде этапа 5 запрос выполняется внутри транзакции с блокировкой строки сессии (тайм-аут ограничен). При повторе UUID читается ранее сохранённый результат. Вынесение сетевого запроса из транзакции — возможная оптимизация. Структурированные исправления сохраняются в messages.payload для воспроизведения ответа.
 
 ## 4. Диаграмма последовательности: упражнение
 ```mermaid

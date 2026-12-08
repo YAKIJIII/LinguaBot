@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
+@SpringBootTest(properties="linguabot.scheduler.cron=-")
 @AutoConfigureMockMvc
 @Testcontainers
 class BackendIntegrationTest {
@@ -49,7 +49,8 @@ class BackendIntegrationTest {
         if (!Boolean.TRUE.equals(db.queryForObject("SELECT to_regclass('users') IS NOT NULL", Boolean.class))) {
             new ResourceDatabasePopulator(new ClassPathResource("migrations/001_init.sql"),
                 new ClassPathResource("migrations/002_auth_and_topics.sql"),
-                new ClassPathResource("migrations/003_vocabulary.sql")).execute(db.getDataSource());
+                new ClassPathResource("migrations/003_vocabulary.sql"),
+                new ClassPathResource("migrations/004_review_vocabulary.sql")).execute(db.getDataSource());
         }
         db.update("DELETE FROM users");
     }
@@ -155,5 +156,61 @@ class BackendIntegrationTest {
         mvc.perform(post(path).header("Authorization",auth).contentType("application/json").content(request.replace("I go yesterday.","Different text"))).andExpect(status().isConflict());
         mvc.perform(get(path).header("Authorization",auth)).andExpect(status().isOk()).andExpect(jsonPath("$.messages.length()").value(2));
         mvc.perform(get(path).header("Authorization",other)).andExpect(status().isNotFound());
+    }
+    @Autowired ru.linguabot.service.ReviewService review;
+    @Test void exercisesPersistAndRetriesDoNotCountTwice() throws Exception {
+        register("student1").andExpect(status().isCreated());
+        register("student2").andExpect(status().isCreated());
+        String auth=login("student1"),other=login("student2");
+        long profile=createProfile(auth,"en");
+        String base=API+"/profiles/"+profile;
+        mvc.perform(post(base+"/exercises/generate").header("Authorization",other)).andExpect(status().isNotFound());
+        var generated=mvc.perform(post(base+"/exercises/generate").header("Authorization",auth))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].accepted_answers").doesNotExist()).andReturn();
+        long exercise=json.readTree(generated.getResponse().getContentAsString()).get(0).get("id").asLong();
+        String path=API+"/exercises/"+exercise+"/attempts";
+        String answer=db.queryForObject("SELECT accepted_answers->>0 FROM exercises WHERE id=?",String.class,exercise);
+        String body=json.writeValueAsString(Map.of("attempt_id",java.util.UUID.randomUUID(),"answer",answer));
+        mvc.perform(post(path).header("Authorization",other).contentType("application/json").content(body)).andExpect(status().isNotFound());
+        for(int i=0;i<2;i++)mvc.perform(post(path).header("Authorization",auth).contentType("application/json").content(body))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.correct").value(true));
+        assertEquals(1L,db.queryForObject("SELECT count(*) FROM attempts",Long.class));
+        assertEquals("1",db.queryForObject("SELECT state->'times_repeated'->>0 FROM progress WHERE profile_id=?",String.class,profile));
+        mvc.perform(get(base+"/progress").header("Authorization",auth)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.repetitions").value(1)).andExpect(jsonPath("$.achievements[0].code").value("FIRST_EXERCISE"));
+        String second=json.writeValueAsString(Map.of("attempt_id",java.util.UUID.randomUUID(),"answer",answer));
+        mvc.perform(post(path).header("Authorization",auth).contentType("application/json").content(second)).andExpect(status().isConflict());
+    }
+    @Test void schedulerUsesBasicPhrasesAndDoesNotDuplicate() throws Exception {
+        register("student1").andExpect(status().isCreated());
+        register("student2").andExpect(status().isCreated());
+        String auth=login("student1"),other=login("student2");
+        long profile=createProfile(auth,"de");
+        db.update("UPDATE learning_profiles SET last_activity_at=now()-interval '4 days' WHERE id=?",profile);
+        var day=java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        review.daily(profile,day);review.daily(profile,day);
+        assertEquals(1L,db.queryForObject("SELECT count(*) FROM notifications",Long.class));
+        assertEquals("phrase",db.queryForObject("SELECT w.metadata->>'kind' FROM notifications n JOIN exercises e ON n.exercise_id=e.id JOIN words w ON e.word_id=w.id",String.class));
+        long id=db.queryForObject("SELECT id FROM notifications",Long.class);
+        mvc.perform(get(API+"/profiles/"+profile+"/notifications").header("Authorization",auth)).andExpect(status().isOk()).andExpect(jsonPath("$[0].kind").value("inactivity"));
+        String path=API+"/notifications/"+id;
+        mvc.perform(patch(path).header("Authorization",other).contentType("application/json").content("{\"read\":true}")).andExpect(status().isNotFound());
+        mvc.perform(patch(path).header("Authorization",auth).contentType("application/json").content("{\"read\":true}")).andExpect(status().isNoContent());
+        assertTrue(db.queryForObject("SELECT read_at IS NOT NULL FROM notifications WHERE id=?",Boolean.class,id));
+    }
+    @Test void grammarMistakesAreReviewedAndWrongAnswersResetStreak() throws Exception {
+        register("student1").andExpect(status().isCreated());String auth=login("student1");
+        long profile=createProfile(auth,"en");
+        db.update("INSERT INTO mistakes(profile_id,category,original,corrected,explanation,review_count,success_streak) VALUES (?,'past','I go yesterday.','I went yesterday.','Past Simple',3,3)",profile);
+        var generated=mvc.perform(post(API+"/profiles/"+profile+"/exercises/generate").header("Authorization",auth))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].type").value("mistake")).andReturn();
+        long exercise=json.readTree(generated.getResponse().getContentAsString()).get(0).get("id").asLong();
+        mvc.perform(post(API+"/exercises/"+exercise+"/attempts").header("Authorization",auth).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("attempt_id",java.util.UUID.randomUUID(),"answer","I go yesterday."))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.correct").value(false));
+        assertEquals(0,db.queryForObject("SELECT success_streak FROM mistakes WHERE profile_id=?",Integer.class,profile));
+        assertEquals(4,db.queryForObject("SELECT review_count FROM mistakes WHERE profile_id=?",Integer.class,profile));
+        assertEquals(1,db.queryForObject("SELECT review_error_count FROM mistakes WHERE profile_id=?",Integer.class,profile));
     }
 }

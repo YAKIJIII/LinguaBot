@@ -37,8 +37,8 @@ public class AiLearningService {
         var result=ai.tutor(new AiDto.TutorRequest(id,p.language(),p.level(),messages.topic(session.topicId()),
             messages.context(id),request.text(),messages.words(p.language()),messages.commonErrors(p.id())));
         messages.save(id,request.requestId(),request.text(),result);
+        profiles.touch(p.id()); // Lock profile before modifying mistakes, same order as review service.
         messages.saveErrors(p.id(),result.corrections().stream().distinct().toList());
-        profiles.touch(p.id());
         return result;
     }
     @Transactional(readOnly=true)

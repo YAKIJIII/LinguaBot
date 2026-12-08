@@ -30,6 +30,12 @@ public class ProfileRepository {
         return db.query("SELECT * FROM learning_profiles WHERE id=? AND user_id=?", MAPPER, id, userId)
             .stream().findFirst();
     }
+    public Optional<LearningProfile> lockOwned(long id,long userId) {
+        return db.query("SELECT * FROM learning_profiles WHERE id=? AND user_id=? FOR UPDATE", MAPPER,id,userId).stream().findFirst();
+    }
+    public Optional<LearningProfile> lock(long id) {
+        return db.query("SELECT * FROM learning_profiles WHERE id=? FOR UPDATE", MAPPER,id).stream().findFirst();
+    }
     public void updateLevel(long id,String level,boolean provisional) {
         db.update("UPDATE learning_profiles SET level=?,provisional=?,last_activity_at=now() WHERE id=?",level,provisional,id);
     }
