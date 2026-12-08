@@ -7,3 +7,6 @@ backend/target/
 .DS_Store
 __pycache__/
 .venv/
+.env.*
+!.env.example
+.pytest_cache/
