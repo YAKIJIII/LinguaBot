@@ -36,6 +36,13 @@ public class AuthService {
         tokens.save(TokenCodec.hash(token), user.get().id(), TTL);
         return new AuthDto.Token(token, "Bearer", TTL);
     }
+    public void logout(String authorization) {
+        if (authorization == null || !authorization.regionMatches(true, 0, "Bearer ", 0, 7))
+            throw ApiException.unauthorized();
+        String token = authorization.substring(7);
+        if (!TokenCodec.validFormat(token)) throw ApiException.unauthorized();
+        tokens.revoke(TokenCodec.hash(token));
+    }
     static void checkPasswordBytes(String password) {
         if (password == null || password.getBytes(StandardCharsets.UTF_8).length > 72)
             throw ApiException.invalid("Пароль должен занимать не более 72 байт UTF-8.");

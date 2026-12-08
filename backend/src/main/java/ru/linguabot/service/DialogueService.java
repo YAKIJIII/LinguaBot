@@ -1,5 +1,7 @@
 package ru.linguabot.service;
 
+import java.util.List;
+import ru.linguabot.entity.DialogueSession;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.linguabot.error.ApiException;
@@ -14,6 +16,11 @@ public class DialogueService {
     private final SessionRepository sessions;
     public DialogueService(ProfileRepository profiles, TopicRepository topics, SessionRepository sessions) {
         this.profiles = profiles; this.topics = topics; this.sessions = sessions;
+    }
+    @Transactional(readOnly = true)
+    public List<DialogueSession> list(long userId, long profileId) {
+        profiles.findOwned(profileId, userId).orElseThrow(ApiException::notFound);
+        return sessions.list(profileId);
     }
     @Transactional
     public long start(long userId, long profileId, Long topicId) {

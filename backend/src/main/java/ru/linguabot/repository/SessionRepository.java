@@ -2,6 +2,7 @@ package ru.linguabot.repository;
 
 import java.time.OffsetDateTime;
 import java.util.Optional;
+import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -28,6 +29,9 @@ public class SessionRepository {
     }
     public Optional<DialogueSession> findOwned(long id,long userId) {
         return db.query("SELECT s.* FROM dialogue_sessions s JOIN learning_profiles p ON p.id=s.profile_id WHERE s.id=? AND p.user_id=?",MAPPER,id,userId).stream().findFirst();
+    }
+    public List<DialogueSession> list(long profileId) {
+        return db.query("SELECT * FROM dialogue_sessions WHERE profile_id=? ORDER BY id DESC LIMIT 100", MAPPER, profileId);
     }
     public void close(long id) {
         db.update("UPDATE dialogue_sessions SET ended_at=GREATEST(now(),started_at) WHERE id=? AND ended_at IS NULL", id);

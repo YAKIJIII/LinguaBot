@@ -29,11 +29,17 @@ public class MessageRepository {
     }
     public AiDto.History history(long session, Long cursor,int limit) {
         var rows=db.query("""
-            SELECT id,role,text,created_at FROM messages WHERE session_id=? AND id<? ORDER BY id DESC LIMIT ?
+            SELECT id,role,text,created_at,payload::text AS payload FROM messages WHERE session_id=? AND id<? ORDER BY id DESC LIMIT ?
             """,(rs,n)->new AiDto.StoredMessage(rs.getLong("id"),rs.getString("role"),rs.getString("text"),
-            rs.getObject("created_at",OffsetDateTime.class).toInstant()),session,cursor==null?Long.MAX_VALUE:cursor,limit+1);
+            rs.getObject("created_at",OffsetDateTime.class).toInstant(),
+            historyCorrections(rs.getString("role"), rs.getString("payload"))),session,cursor==null?Long.MAX_VALUE:cursor,limit+1);
         Long next=rows.size()>limit?rows.get(limit-1).id():null;
         return new AiDto.History(List.copyOf(rows.subList(0,Math.min(limit,rows.size()))),next);
+    }
+    private List<AiDto.Correction> historyCorrections(String role, String payload) {
+        if (!"assistant".equals(role) || payload == null) return List.of();
+        var reply = read(payload, AiDto.TutorReply.class);
+        return reply == null || reply.corrections() == null ? List.of() : reply.corrections();
     }
     public void save(long session,UUID request,String text,AiDto.TutorReply result) {
         db.update("INSERT INTO messages(session_id,request_id,role,text) VALUES (?,?,'user',?)",session,request,text);

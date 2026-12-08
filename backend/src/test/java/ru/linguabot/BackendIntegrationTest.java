@@ -73,6 +73,17 @@ class BackendIntegrationTest {
             .andExpect(jsonPath("$.level").value("A1")).andExpect(jsonPath("$.provisional").value(true)).andReturn();
         return json.readTree(result.getResponse().getContentAsString()).get("id").asLong();
     }
+    @Test void webAssetsPublicButApiProtectedAndLogoutRevokesOnlyCurrentToken() throws Exception {
+        mvc.perform(get("/app/index.html")).andExpect(status().isOk());
+        mvc.perform(get("/app/app.css")).andExpect(status().isOk());
+        mvc.perform(get("/app/app.js")).andExpect(status().isOk());
+        mvc.perform(get(API+"/profiles")).andExpect(status().isUnauthorized());
+        register("student1").andExpect(status().isCreated());
+        String first=login("student1"), second=login("student1");
+        mvc.perform(post(API+"/auth/logout").header("Authorization",first)).andExpect(status().isNoContent());
+        mvc.perform(get(API+"/profiles").header("Authorization",first)).andExpect(status().isUnauthorized());
+        mvc.perform(get(API+"/profiles").header("Authorization",second)).andExpect(status().isOk());
+    }
     @Test void registrationLoginAndExpiry() throws Exception {
         mvc.perform(get(API + "/health")).andExpect(status().isOk());
         mvc.perform(get(API + "/profiles")).andExpect(status().isUnauthorized());
@@ -121,6 +132,9 @@ class BackendIntegrationTest {
         var result = mvc.perform(post(path).header("Authorization",first).contentType("application/json").content("{}"))
             .andExpect(status().isCreated()).andReturn();
         long session = json.readTree(result.getResponse().getContentAsString()).get("session_id").asLong();
+        mvc.perform(get(path).header("Authorization",first)).andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].id").value(session));
+        mvc.perform(get(path).header("Authorization",second)).andExpect(status().isNotFound());
         String close = API + "/sessions/" + session + "/close";
         mvc.perform(post(close).header("Authorization",second)).andExpect(status().isNotFound());
         mvc.perform(post(close).header("Authorization",first)).andExpect(status().isNoContent());
@@ -154,7 +168,9 @@ class BackendIntegrationTest {
         assertEquals(2L,db.queryForObject("SELECT count(*) FROM messages",Long.class).longValue());
         assertEquals(1,db.queryForObject("SELECT count FROM mistakes WHERE profile_id=?",Integer.class,profile));
         mvc.perform(post(path).header("Authorization",auth).contentType("application/json").content(request.replace("I go yesterday.","Different text"))).andExpect(status().isConflict());
-        mvc.perform(get(path).header("Authorization",auth)).andExpect(status().isOk()).andExpect(jsonPath("$.messages.length()").value(2));
+        mvc.perform(get(path).header("Authorization",auth)).andExpect(status().isOk()).andExpect(jsonPath("$.messages.length()").value(2))
+            .andExpect(jsonPath("$.messages[0].corrections[0].corrected").value("I went yesterday."))
+            .andExpect(jsonPath("$.messages[1].corrections.length()").value(0));
         mvc.perform(get(path).header("Authorization",other)).andExpect(status().isNotFound());
     }
     @Autowired ru.linguabot.service.ReviewService review;

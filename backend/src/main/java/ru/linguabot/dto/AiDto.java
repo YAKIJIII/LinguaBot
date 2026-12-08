@@ -16,6 +16,6 @@ public final class AiDto {
     public record TutorRequest(long sessionId, String language, String level, String topic, List<Turn> history,
                                String text, List<Word> words, List<Correction> commonErrors) {}
     public record TutorReply(String reply, List<Correction> corrections, List<Long> suggestedWordIds) {}
-    public record StoredMessage(long id, String role, String text, java.time.Instant createdAt) {}
+    public record StoredMessage(long id, String role, String text, java.time.Instant createdAt, List<Correction> corrections) {}
     public record History(List<StoredMessage> messages, Long nextCursor) {}
 }
