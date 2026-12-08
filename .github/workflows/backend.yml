@@ -1,0 +1,24 @@
+name: Java backend tests
+on:
+  push:
+    paths: ['backend/**', 'migrations/**', 'scripts/check-review-core.sh', '.github/workflows/backend.yml']
+  pull_request:
+    paths: ['backend/**', 'migrations/**', 'scripts/check-review-core.sh', '.github/workflows/backend.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Check review core with JDK
+        run: bash scripts/check-review-core.sh
+      - name: Run unit and PostgreSQL integration tests
+        run: mvn -B -ntp -f backend/pom.xml test
