@@ -57,3 +57,43 @@ def test_routes(monkeypatch):
     assert client.post('/internal/v1/assess',json=data,headers=headers).status_code==200
     assert client.post('/internal/v1/assess',json={**data,'samples':['x']},headers=headers).status_code==422
     assert client.post('/internal/v1/tutor/reply',json=req().model_dump(),headers=headers).status_code==503
+
+@pytest.mark.parametrize('status,reason', [(401,'invalid API key'),(402,'insufficient balance'),(429,'rate limit'),(404,'model or endpoint not found')])
+def test_provider_error_diagnostics(monkeypatch,status,reason):
+    configure(monkeypatch)
+    with pytest.raises(ModelUnavailable,match=reason):
+        reply(req(),httpx.MockTransport(lambda r:httpx.Response(status,text='private response body')))
+
+
+def test_routerai_configuration(monkeypatch):
+    monkeypatch.setenv('LLM_BASE_URL','https://routerai.ru/api/v1')
+    monkeypatch.setenv('LLM_MODEL','openai/gpt-4o-mini')
+    monkeypatch.delenv('LLM_API_KEY',raising=False)
+    with pytest.raises(ModelUnavailable,match='API key missing'):
+        reply(req())
+    monkeypatch.setenv('LLM_API_KEY','fake-test-key')
+    def respond(r):
+        assert str(r.url)=='https://routerai.ru/api/v1/chat/completions'
+        assert r.headers['Authorization']=='Bearer fake-test-key'
+        body=json.loads(r.content)
+        assert body['model']=='openai/gpt-4o-mini'
+        assert body['response_format']=={'type':'json_object'}
+        assert body['max_tokens']==1000
+        assert 'session_id' not in json.loads(body['messages'][1]['content'])
+        return httpx.Response(200,json={'choices':[{'finish_reason':'stop','message':{'content':json.dumps({'reply':'Where did you go?', 'corrections':[], 'suggested_word_ids':[]})}}]})
+    assert reply(req(),httpx.MockTransport(respond)).reply=='Where did you go?'
+
+
+@pytest.mark.parametrize('choice',[{'finish_reason':'length','message':{'content':'{}'}},{'message':{'refusal':'refused','content':None}},None])
+def test_incomplete_response(monkeypatch,choice):
+    configure(monkeypatch)
+    with pytest.raises(BadModelResponse):
+        reply(req(),httpx.MockTransport(lambda r:httpx.Response(200,json={'choices':[choice]})))
+
+
+def test_insecure_key(monkeypatch):
+    monkeypatch.setenv('LLM_BASE_URL','http://example.invalid/v1')
+    monkeypatch.setenv('LLM_MODEL','test-model')
+    monkeypatch.setenv('LLM_API_KEY','fake-test-key')
+    with pytest.raises(ModelUnavailable,match='HTTPS required'):
+        reply(req())
