@@ -57,9 +57,15 @@ public class MessageRepository {
                 original=EXCLUDED.original,explanation=EXCLUDED.explanation
             """,profile,c.category(),c.original(),c.corrected(),c.explanation());
     }
-    public List<AiDto.Word> words(String language) {
-        return db.query("SELECT id,language,lemma,level_mask::text FROM words WHERE language=? ORDER BY id LIMIT 200",
-            (rs,n)->new AiDto.Word(rs.getLong(1),rs.getString(2),rs.getString(3),mask(rs.getString(4))),language);
+    public List<AiDto.Word> words(String language, String level) {
+        int index = List.of("A1", "A2", "B1", "B2", "C1").indexOf(level);
+        if (index < 0) throw new IllegalArgumentException("Unknown level");
+        // Filter before limiting; otherwise advanced entries at the end of the dictionary are lost.
+        return db.query("""
+            SELECT id,language,lemma,level_mask::text FROM words
+            WHERE language=? AND level_mask ->> CAST(? AS integer) = '1'
+            ORDER BY random() LIMIT 200
+            """, (rs,n)->new AiDto.Word(rs.getLong(1),rs.getString(2),rs.getString(3),mask(rs.getString(4))),language,index);
     }
     public String topic(Long id) {
         if(id==null)return null;

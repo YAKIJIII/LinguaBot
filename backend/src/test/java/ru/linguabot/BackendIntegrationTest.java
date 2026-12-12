@@ -50,7 +50,8 @@ class BackendIntegrationTest {
             new ResourceDatabasePopulator(new ClassPathResource("migrations/001_init.sql"),
                 new ClassPathResource("migrations/002_auth_and_topics.sql"),
                 new ClassPathResource("migrations/003_vocabulary.sql"),
-                new ClassPathResource("migrations/004_review_vocabulary.sql")).execute(db.getDataSource());
+                new ClassPathResource("migrations/004_review_vocabulary.sql"),
+                new ClassPathResource("migrations/005_expanded_vocabulary.sql")).execute(db.getDataSource());
         }
         db.update("DELETE FROM users");
     }
@@ -172,6 +173,51 @@ class BackendIntegrationTest {
             .andExpect(jsonPath("$.messages[0].corrections[0].corrected").value("I went yesterday."))
             .andExpect(jsonPath("$.messages[1].corrections.length()").value(0));
         mvc.perform(get(path).header("Authorization",other)).andExpect(status().isNotFound());
+    }
+    @Autowired ru.linguabot.repository.MessageRepository messageRepository;
+    @Test void expandedVocabularyCoversAllLevelsAndCanBeAppliedAgain() {
+        assertEquals(1548L, db.queryForObject("SELECT count(*) FROM words", Long.class));
+        for (String language : List.of("en", "es", "de")) {
+            for (int level=0;level<5;level++) {
+                long count=db.queryForObject("""
+                    SELECT count(*) FROM words WHERE language=? AND metadata->>'source'='linguabot_stage9'
+                    AND level_mask ->> CAST(? AS integer)='1'
+                    """,Long.class,language,level);
+                assertEquals(100L,count);
+                String levelName=List.of("A1","A2","B1","B2","C1").get(level);
+                var candidates=messageRepository.words(language,levelName);
+                assertTrue(candidates.size()>=100 && candidates.size()<=200);
+                int index=level;
+                assertTrue(candidates.stream().allMatch(w->w.language().equals(language) && w.levelMask().get(index)==1));
+            }
+        }
+        var ids=db.queryForList("SELECT id FROM words ORDER BY id",Long.class);
+        new ResourceDatabasePopulator(new ClassPathResource("migrations/005_expanded_vocabulary.sql")).execute(db.getDataSource());
+        assertEquals(ids,db.queryForList("SELECT id FROM words ORDER BY id",Long.class));
+    }
+    @Test void c1ProfileReceivesC1ExerciseAndTutorVocabulary() throws Exception {
+        register("student1").andExpect(status().isCreated());String auth=login("student1");
+        long profile=createProfile(auth,"en");
+        when(ai.assess(eq("en"),anyList())).thenReturn(new AiDto.Assessment("C1",true,Map.of("tokens",80)));
+        String base=API+"/profiles/"+profile;
+        mvc.perform(post(base+"/assessment").header("Authorization",auth).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("samples",List.of("First sample","Second sample","Third sample")))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.level").value("C1"));
+        mvc.perform(post(base+"/exercises/generate").header("Authorization",auth)).andExpect(status().isOk());
+        assertEquals("1",db.queryForObject("SELECT w.level_mask->>4 FROM exercises e JOIN words w ON e.word_id=w.id WHERE e.profile_id=?",String.class,profile));
+        var created=mvc.perform(post(base+"/sessions").header("Authorization",auth).contentType("application/json").content("{}"))
+            .andExpect(status().isCreated()).andReturn();
+        long session=json.readTree(created.getResponse().getContentAsString()).get("session_id").asLong();
+        when(ai.tutor(any())).thenAnswer(invocation->{
+            AiDto.TutorRequest request=invocation.getArgument(0);
+            assertEquals("C1",request.level());
+            assertTrue(request.words().size()>=100);
+            assertTrue(request.words().stream().allMatch(w->w.language().equals("en") && w.levelMask().get(4)==1));
+            return new AiDto.TutorReply("Continue our conversation.",List.of(),List.of());
+        });
+        mvc.perform(post(API+"/sessions/"+session+"/messages").header("Authorization",auth).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("request_id",java.util.UUID.randomUUID(),"text","Let us discuss this topic."))))
+            .andExpect(status().isOk());
     }
     @Autowired ru.linguabot.service.ReviewService review;
     @Test void exercisesPersistAndRetriesDoNotCountTwice() throws Exception {
